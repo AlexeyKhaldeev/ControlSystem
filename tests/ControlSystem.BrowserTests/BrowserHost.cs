@@ -32,6 +32,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     public string Url { get; }
     public string OperatorToken { get; }
     public string AgentToken { get; }
+    public Guid DeviceId => _deviceId;
     public CountingStore Store { get; }
     public ConnectionProbe Probe { get; }
 
@@ -43,7 +44,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             (app, certificate, playwright, browser, clock, url, operatorToken, agentToken, store, probe);
     }
 
-    public static async Task<BrowserHost> StartAsync(bool untrustedTls = false)
+    public static async Task<BrowserHost> StartAsync(bool untrustedTls = false, IDeviceHistoryReader? historyReader = null)
     {
         var certificatePath = Environment.GetEnvironmentVariable("CONTROLSYSTEM_E2E_CERT");
         var keyPath = Environment.GetEnvironmentVariable("CONTROLSYSTEM_E2E_KEY");
@@ -69,7 +70,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             });
             // Program's configure callback precedes its own registrations. Defer overrides
             // to container build, otherwise the production registrations would win.
-            builder.Host.UseServiceProviderFactory(new OverrideServiceProviderFactory(clock, store));
+            builder.Host.UseServiceProviderFactory(new OverrideServiceProviderFactory(clock, store, historyReader));
             builder.Services.AddSingleton<CircuitHandler>(probe);
             builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
             builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme,
@@ -150,7 +151,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
     }
 
-    private sealed class OverrideServiceProviderFactory(TimeProvider clock, IDeviceStore store)
+    private sealed class OverrideServiceProviderFactory(TimeProvider clock, IDeviceStore store, IDeviceHistoryReader? historyReader)
         : IServiceProviderFactory<IServiceCollection>
     {
         private readonly DefaultServiceProviderFactory _inner = new(new ServiceProviderOptions
@@ -159,6 +160,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             services.Replace(ServiceDescriptor.Singleton(clock));
             services.Replace(ServiceDescriptor.Singleton(store));
+            if (historyReader is not null) services.Replace(ServiceDescriptor.Singleton<IDeviceHistoryReader>(historyReader));
             return _inner.CreateBuilder(services);
         }
         public IServiceProvider CreateServiceProvider(IServiceCollection services) => _inner.CreateServiceProvider(services);

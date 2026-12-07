@@ -1,0 +1,103 @@
+@implements IAsyncDisposable
+@inject Microsoft.JSInterop.IJSRuntime JS
+
+<section class="history-chart" aria-labelledby="@_titleId">
+  <h2 id="@_titleId">@Title <span class="muted">(@Unit)</span></h2>
+  <p class="muted">Время UTC · средние значения · разрыв означает отсутствие данных.</p>
+  <div class="chart-canvas"><canvas @ref="_canvas" role="img" aria-label="@(Title + ". Точные значения доступны в таблице ниже.")"></canvas></div>
+  @if (_error) { <p role="status" class="muted">График недоступен. Данные доступны в таблице.</p> }
+  <details>
+    <summary>Таблица данных: @Title</summary>
+    <div class="table-scroll" tabindex="0" aria-label="@($"Данные {Title}")"><table>
+      <caption>@Title · средние значения по интервалам, время UTC</caption>
+      <thead><tr><th scope="col">Начало интервала (UTC)</th><th scope="col">@Title (@Unit)</th></tr></thead>
+      <tbody>
+      @for (var index = 0; index < Points.Count; index++)
+      {
+        <tr><td>@Points[index].TimestampUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss")</td><td>@(index < Values.Count && Values[index] is { } value ? value.ToString("F2") : "Нет данных")</td></tr>
+      }
+      </tbody>
+    </table></div>
+  </details>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Unit { get; set; } = "";
+    [Parameter] public bool Percent { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<HistoryPoint> Points { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<double?> Values { get; set; } = [];
+    [Parameter, EditorRequired] public Func<Task<bool>> CanPublish { get; set; } = () => Task.FromResult(false);
+    private readonly string _titleId = "chart-" + Guid.NewGuid().ToString("N");
+    private ElementReference _canvas;
+    private Microsoft.JSInterop.IJSObjectReference? _module;
+    private Task<Microsoft.JSInterop.IJSObjectReference?>? _importTask;
+    private bool _disposed, _error;
+    private long _revision, _renderedRevision = -1;
+    protected override void OnParametersSet() => ++_revision;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed || _renderedRevision == _revision) return;
+        var revision = _revision;
+        try
+        {
+            if (!await CanPublish() || _disposed || revision != _revision) return;
+            var module = await (_importTask ??= ImportModuleAsync());
+            if (module is null || !await CanPublish() || _disposed || revision != _revision) return;
+            await Microsoft.JSInterop.JSObjectReferenceExtensions.InvokeVoidAsync(module, "render", _canvas, Title, Unit,
+                Points.Select(p => p.TimestampUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")).ToArray(), Values, Percent);
+            _renderedRevision = revision;
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        catch (Microsoft.JSInterop.JSException)
+        {
+            _renderedRevision = revision;
+            _error = true;
+            if (!_disposed) StateHasChanged();
+        }
+    }
+    private async Task<Microsoft.JSInterop.IJSObjectReference?> ImportModuleAsync()
+    {
+        var module = await Microsoft.JSInterop.JSRuntimeExtensions.InvokeAsync<Microsoft.JSInterop.IJSObjectReference>(JS,
+            "import", "./Components/HistoryChart.razor.js");
+        // Disposal can run while import is awaiting the browser. The import owns
+        // that late proxy; no chart has been created through it yet.
+        if (_disposed)
+        {
+            await ReleaseModuleAsync(module, disposeChart: false);
+            return null;
+        }
+        _module = module;
+        return module;
+    }
+
+    private async ValueTask ReleaseModuleAsync(Microsoft.JSInterop.IJSObjectReference module, bool disposeChart)
+    {
+        try
+        {
+            if (disposeChart)
+                await Microsoft.JSInterop.JSObjectReferenceExtensions.InvokeVoidAsync(module, "dispose", _canvas);
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        catch (Microsoft.JSInterop.JSException) { }
+        finally
+        {
+            try { await module.DisposeAsync(); }
+            catch (Microsoft.JSInterop.JSDisconnectedException) { }
+            catch (TaskCanceledException) { }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        var module = _module;
+        _module = null;
+        // A pending import cleans up its own proxy when it completes. Waiting
+        // for it here would block disposal on a disconnected browser.
+        if (module is not null) await ReleaseModuleAsync(module, disposeChart: true);
+    }
+}

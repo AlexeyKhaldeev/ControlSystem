@@ -32,7 +32,7 @@
       @foreach (var device in _devices)
       {
         <tr @key="device.DeviceId">
-          <td><strong>@device.Hostname</strong><small>@device.OperatingSystem · v@(device.AgentVersion)</small>@if (device.IsSimulated) { <span class="tag">Симулятор</span> }</td>
+          <td><strong><a href="@($"/devices/{device.DeviceId}")">@device.Hostname</a></strong><small>@device.OperatingSystem · v@(device.AgentVersion)</small>@if (device.IsSimulated) { <span class="tag">Симулятор</span> }</td>
           <td><span class="status @device.Status.ToString().ToLowerInvariant()">@device.Status</span>@if (device.Status == DeviceStatus.Offline) { <small>Последний полученный снимок</small> }</td>
           <td>@(device.Telemetry.CpuUsagePercent is { } cpu ? $"{cpu:F1}%" : "Прогрев")</td>
           <td>@GiB(device.Telemetry.MemoryTotalBytes - device.Telemetry.MemoryAvailableBytes) / @GiB(device.Telemetry.MemoryTotalBytes) GiB</td>

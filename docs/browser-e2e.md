@@ -97,3 +97,20 @@ Chrome использует доверие macOS; Playwright APIRequest испо
 - InMemory здесь выбран явно; PostgreSQL и Windows не участвуют в Browser E2E.
 - Короткий expiry эмулируется серверными часами: это проверяет ticket/registry expiry,
   а не изменение клиентских часов или восьмичасовой soak.
+
+
+## v0.3 — история устройств, 7 декабря 2026
+
+Добавлены 3 cases (1 anonymous + logout/expiry): Dashboard link → DeviceDetails,
+настоящий локальный Chart.js, 1h/6h/24h и 288 bins, выбор диска, accessible таблица,
+390 px viewport и клавиатура, запрет tokens в DOM, уничтожение Chart.instances после
+завершения сессии. BrowserHost опционально принимает test-only IDeviceHistoryReader;
+production DI/политики не меняются. История в browser harness синтетическая;
+реальное PostgreSQL чтение отдельно проверяется 13 integration tests solution.
+Chart.js ResizeObserver/requestAnimationFrame завершаются асинхронно: тест ждёт
+устойчивую геометрию viewport, а не проверяет её сразу после SetViewportSizeAsync.
+
+Итоговый полный browser suite: 12 passed / 0 failed / 0 skipped, 95 s, Chrome +
+доверенный localhost PEM, TLS validation включена. После сокращения осевых подписей
+до времени отдельно повторены 3 history cases: 3 passed / 0 failed / 0 skipped.
+Полная дата UTC остаётся в tooltip, заголовке диапазона и таблице.
