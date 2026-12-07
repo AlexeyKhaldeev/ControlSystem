@@ -1,6 +1,6 @@
 # План работ и делегирование
 
-Обновлено: 27 ноября 2026. Проверки и ограничения среды — `verification.md`.
+Обновлено: 7 декабря 2026. Проверки и ограничения среды — `verification.md`.
 
 Результаты и ограничения в разделах инкрементов относятся к соответствующим прогонам.
 Ранние незакрытые пункты отражают состояние на момент того инкремента; актуальные
@@ -117,3 +117,18 @@ Contracts, `Program.cs`, csproj/solution, общие конфиги и мигр�
 
 Архитектура, настройки, измерения и ограничения: [telemetry-history.md](telemetry-history.md).
 Agent, Dashboard, API DTO и безопасность не изменены. Commit/push/merge не выполнялись.
+
+
+## v0.3 — Device Telemetry History & Charts, 7 декабря 2026
+
+- [x] Отдельный worktree от обновлённого origin/main, ветка feat/device-history-charts.
+- [x] Read-only architect: согласованы серверные контракты, bounded streaming, отсутствие миграции.
+- [x] Технический план сохранён до реализации в device-history-charts.md.
+- [x] PostgreSQL reader: UUID/[start,end), time/Id order, factory, AsNoTracking, row/text budgets.
+- [x] Агрегация 1h/6h/24h: nullable CPU/RAM/disks, 360/360/288 buckets, явный LimitExceeded/Unavailable.
+- [x] DeviceDetails, локальные Chart.js и accessible текстовые данные; 15 UI/session tests и 2 chart lifecycle tests.
+- [x] Restore exit 0; build 0 warnings/errors; solution 106 passed / 0 failed / 0 skipped (13 реальных PG); Browser E2E 12 passed / 0 failed / 0 skipped; reviewer: блокирующих нет.
+- [x] Self-contained Windows Agent win-x64 cross-publish: exit 0.
+
+Точные результаты итогового прогона и оставшиеся риски: [device-history-charts.md](device-history-charts.md).
+Commit/push/merge/deployment не выполнялись.

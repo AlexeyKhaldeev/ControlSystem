@@ -1,0 +1,234 @@
+@page "/devices/{DeviceId:guid}"
+@attribute [Authorize(Policy = "OperatorUi")]
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject MonitoringService Monitoring
+@inject DeviceHistoryService History
+@inject AuthenticationStateProvider Authentication
+@inject ControlSystem.Server.Security.OperatorCircuitSessions Sessions
+@inject ILogger<DeviceDetails> Logger
+
+<PageTitle>История устройства — ControlSystem</PageTitle>
+<AuthorizeView Policy="OperatorUi">
+<Authorized>
+@if (_ended)
+{
+  <p>Сессия завершена. <a href="/login">Войти снова</a></p>
+}
+else
+{
+<main>
+  <a class="back-link" href="/">← Все компьютеры</a>
+  <header>
+    <div><p class="eyebrow">CONTROLSYSTEM / DEVICE HISTORY</p><h1>@(_device?.Hostname ?? "История устройства")</h1></div>
+    <form method="post" action="/logout"><AntiforgeryToken /><button class="secondary">Выйти</button></form>
+  </header>
+  <section class="history-toolbar" aria-label="Параметры истории">
+    <fieldset><legend>Период истории</legend>
+      @foreach (var range in new[] { DeviceHistoryRange.OneHour, DeviceHistoryRange.SixHours, DeviceHistoryRange.TwentyFourHours })
+      {
+        <button type="button" class="range-button" aria-pressed="@(_range == range ? "true" : "false")" @onclick="() => SetRangeAsync(range)">@((int)range)h</button>
+      }
+    </fieldset>
+    <button type="button" class="secondary" @onclick="RefreshAsync">Обновить</button>
+  </section>
+  <div aria-live="polite" aria-busy="@(_loading ? "true" : "false")">
+  @if (_loading) { <p role="status">Загрузка истории…</p> }
+  @if (_error is not null) { <p role="alert" class="error">@_error</p> }
+  @if (_missing) { <section class="empty"><h2>Устройство не найдено</h2><p>Для этого компьютера ещё нет принятого heartbeat.</p></section> }
+  </div>
+  @if (_device is { } device)
+  {
+    <p class="muted">@device.OperatingSystem · v@(device.AgentVersion) @if (device.IsSimulated) { <span class="tag">Симулятор</span> }</p>
+    <p><span class="status @device.Status.ToString().ToLowerInvariant()">@device.Status</span> · Последний heartbeat: <time datetime="@device.LastSeenAtUtc.ToString("O")">@Utc(device.LastSeenAtUtc)</time></p>
+    @if (device.Status == DeviceStatus.Offline) { <p class="muted">Последний полученный снимок: устройство Offline, метрики могут быть устаревшими.</p> }
+    <section class="summary device-metrics" aria-label="Последний снимок телеметрии">
+      <div><small>CPU</small><strong>@(device.Telemetry.CpuUsagePercent is { } cpu ? $"{cpu:F1}%" : "Прогрев")</strong></div>
+      <div><small>RAM: занято / всего</small><strong>@GiB(device.Telemetry.MemoryTotalBytes - device.Telemetry.MemoryAvailableBytes) / @GiB(device.Telemetry.MemoryTotalBytes) GiB</strong></div>
+      <div><small>Uptime</small><strong>@TimeSpan.FromSeconds(device.Telemetry.UptimeSeconds).ToString("d'd 'hh'h 'mm'm'")</strong></div>
+    </section>
+  }
+  @if (_history is { } history)
+  {
+    <p class="muted">@Utc(history.StartUtc) — @Utc(history.EndUtc) · среднее за @history.BucketSeconds секунд · пустые интервалы — разрывы, а не нули.</p>
+    @switch (history.Status)
+    {
+      case DeviceHistoryStatus.Unavailable:
+        <section class="empty"><h2>История недоступна</h2><p>В режиме InMemory история не сохраняется. Для графиков требуется PostgreSQL.</p></section>
+        break;
+      case DeviceHistoryStatus.LimitExceeded:
+        <p role="alert" class="error">Превышен лимит чтения истории. Неполные графики не показаны. Выберите более короткий период.</p>
+        break;
+      case DeviceHistoryStatus.Empty:
+        <section class="empty"><h2>Нет данных за выбранный период</h2><p>Попробуйте другой период или обновите страницу после следующего heartbeat.</p></section>
+        break;
+      case DeviceHistoryStatus.Available:
+        <div class="history-charts">
+          <ControlSystem.Server.Components.HistoryChart Title="CPU" Unit="%" Percent="true" Points="history.Points" Values="_cpu" CanPublish="() => CanPublishAsync(history)" />
+          <ControlSystem.Server.Components.HistoryChart Title="RAM: занято" Unit="GiB" Points="history.Points" Values="_memory" CanPublish="() => CanPublishAsync(history)" />
+          <section class="disk-history">
+            @if (history.DiskNames.Count > 0)
+            {
+              <label for="history-disk">Диск: свободное место</label>
+              <select id="history-disk" value="@_disk" @onchange="DiskChanged">
+                @foreach (var name in history.DiskNames) { <option value="@name">@name</option> }
+              </select>
+              <ControlSystem.Server.Components.HistoryChart Title="@($"Диск {_disk}: свободно")" Unit="GiB" Points="history.Points" Values="_diskValues" CanPublish="() => CanPublishAsync(history)" />
+            }
+            else { <p class="muted">Данные о дисках за выбранный период отсутствуют.</p> }
+          </section>
+        </div>
+        break;
+    }
+  }
+  <footer>Время UTC · история обновляется кнопкой «Обновить».</footer>
+</main>
+}
+</Authorized>
+<NotAuthorized><p>Сессия завершена. <a href="/login">Войти снова</a></p></NotAuthorized>
+</AuthorizeView>
+
+@code {
+    [Parameter] public Guid DeviceId { get; set; }
+    private DeviceResponse? _device;
+    private DeviceHistoryResult? _history;
+    private DeviceHistoryRange _range = DeviceHistoryRange.OneHour;
+    private string? _disk, _error;
+    private double?[] _cpu = [], _memory = [], _diskValues = [];
+    private bool _loading, _missing, _ended, _disposed;
+    private long _generation;
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _active;
+
+    protected override void OnInitialized() => Authentication.AuthenticationStateChanged += AuthenticationChanged;
+    protected override Task OnParametersSetAsync() => RefreshAsync();
+
+    protected async Task SetRangeAsync(DeviceHistoryRange range)
+    {
+        if (!Enum.IsDefined(range)) throw new ArgumentOutOfRangeException(nameof(range));
+        _range = range;
+        await RefreshAsync();
+    }
+
+    protected async Task RefreshAsync()
+    {
+        if (_disposed || _ended) return;
+        var generation = ++_generation;
+        _active?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _active = request;
+        var token = request.Token;
+        var deviceId = DeviceId;
+        var range = _range;
+        ClearData();
+        _loading = true;
+        _error = null;
+        _missing = false;
+        try
+        {
+            if (!await IsCurrentAsync(generation, token)) return;
+            var devices = await Monitoring.ListAsync(token);
+            if (!await IsCurrentAsync(generation, token)) return;
+            var device = devices.SingleOrDefault(d => d.DeviceId == deviceId);
+            if (device is null) { _missing = true; return; }
+            var history = await History.ReadAsync(deviceId, range, token);
+            if (!await IsCurrentAsync(generation, token)) return;
+            _device = device;
+            _history = history;
+            _cpu = history.Points.Select(p => p.CpuUsagePercent).ToArray();
+            _memory = history.Points.Select(p => p.MemoryUsedGiB).ToArray();
+            if (_disk is null || !history.DiskNames.Contains(_disk)) _disk = history.DiskNames.FirstOrDefault();
+            SetDiskValues();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (await IsCurrentAsync(generation, token))
+            {
+                Logger.LogError(error, "Cannot read device history");
+                ClearData();
+                _error = "Не удалось загрузить историю. Попробуйте обновить данные.";
+            }
+        }
+        finally
+        {
+            if (generation == _generation) _loading = false;
+            if (ReferenceEquals(_active, request)) _active = null;
+        }
+    }
+
+    private async Task<bool> IsCurrentAsync(long generation, CancellationToken token)
+    {
+        if (_disposed || token.IsCancellationRequested || generation != _generation) return false;
+        var state = await Authentication.GetAuthenticationStateAsync();
+        if (_disposed || token.IsCancellationRequested || generation != _generation) return false;
+        if (Sessions.IsValid(state.User)) return true;
+        EndSession();
+        return false;
+    }
+
+    private async Task<bool> CanPublishAsync(DeviceHistoryResult expected)
+    {
+        if (_disposed || _ended || !ReferenceEquals(_history, expected)) return false;
+        var state = await Authentication.GetAuthenticationStateAsync();
+        if (_disposed || _ended || !ReferenceEquals(_history, expected)) return false;
+        if (Sessions.IsValid(state.User)) return true;
+        EndSession();
+        StateHasChanged();
+        return false;
+    }
+
+    private void AuthenticationChanged(Task<AuthenticationState> state) => _ = HandleAuthenticationChangedAsync(state);
+    private async Task HandleAuthenticationChangedAsync(Task<AuthenticationState> state)
+    {
+        try
+        {
+            var authentication = await state;
+            await InvokeAsync(() =>
+            {
+                if (!_disposed && !Sessions.IsValid(authentication.User))
+                {
+                    EndSession();
+                    StateHasChanged();
+                }
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) when (_disposed) { }
+    }
+
+    private void EndSession()
+    {
+        _ended = true;
+        ++_generation;
+        _active?.Cancel();
+        ClearData();
+        _loading = false;
+    }
+    private void ClearData() { _device = null; _history = null; _cpu = []; _memory = []; _diskValues = []; }
+    private async Task DiskChanged(ChangeEventArgs args) => await SetDiskAsync(args.Value?.ToString());
+    protected async Task SetDiskAsync(string? disk)
+    {
+        var generation = _generation;
+        var history = _history;
+        if (history is null || !await IsCurrentAsync(generation, _lifetime.Token) || !ReferenceEquals(_history, history)) return;
+        if (disk is null || !history.DiskNames.Contains(disk)) return;
+        _disk = disk;
+        SetDiskValues();
+    }
+    private void SetDiskValues() => _diskValues = _history?.Points.Select(p => _disk is not null && p.DiskFreeGiB.TryGetValue(_disk, out var value) ? value : null).ToArray() ?? [];
+    private static string GiB(long bytes) => (bytes / 1073741824d).ToString("F1");
+    private static string Utc(DateTimeOffset value) => value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+    public ValueTask DisposeAsync()
+    {
+        if (_disposed) return ValueTask.CompletedTask;
+        _disposed = true;
+        ++_generation;
+        Authentication.AuthenticationStateChanged -= AuthenticationChanged;
+        _lifetime.Cancel();
+        _active?.Cancel();
+        _lifetime.Dispose();
+        ClearData();
+        return ValueTask.CompletedTask;
+    }
+}

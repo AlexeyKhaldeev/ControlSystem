@@ -56,6 +56,7 @@ public partial class Program
             if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
                 throw new InvalidOperationException("InMemory storage is allowed only in Development/Testing.");
             builder.Services.AddSingleton<IDeviceStore, InMemoryDeviceStore>();
+            builder.Services.AddSingleton<IDeviceHistoryReader, UnavailableDeviceHistoryReader>();
         }
         else if (provider.Equals("PostgreSql", StringComparison.OrdinalIgnoreCase))
         {
@@ -63,11 +64,13 @@ public partial class Program
                 ?? throw new InvalidOperationException("Set ConnectionStrings__Monitoring for PostgreSQL.");
             builder.Services.AddDbContextFactory<MonitoringDbContext>(options => options.UseNpgsql(connection));
             builder.Services.AddSingleton<PostgresDeviceStore>();
+            builder.Services.AddSingleton<IDeviceHistoryReader, PostgresDeviceHistoryReader>();
             builder.Services.AddSingleton<IDeviceStore>(services => services.GetRequiredService<PostgresDeviceStore>());
             builder.Services.AddHostedService<HistoryRetentionService>();
         }
         else throw new InvalidOperationException("Database:Provider must be PostgreSql or InMemory.");
         builder.Services.AddScoped<MonitoringService>();
+        builder.Services.AddScoped<DeviceHistoryService>();
         builder.Services.AddSingleton<OperatorCircuitSessions>();
         builder.Services.AddScoped<OperatorCircuitCookieEvents>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

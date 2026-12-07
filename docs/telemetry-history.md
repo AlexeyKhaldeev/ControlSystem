@@ -78,3 +78,12 @@ EXPLAIN ANALYZE BUFFERS диапазона: Bitmap Index Scan по состав�
 `git diff --check`: exit 0. Browser E2E (отдельный от solution проект), crash recovery,
 перезагрузка ОС, backup/restore и длительный soak в этом прогоне не выполнялись.
 Commit/push/merge/deployment не выполнялись. Тестовый контейнер остановлен после прогона.
+
+
+## Чтение истории v0.3
+
+История доступна оператору через Dashboard → устройство → `/devices/{deviceId:guid}`.
+Чтение не изменяет latest/history, retention или EF-модель. Диапазон определяется
+серверным LastSeenAtUtc; SampledAtUtc агента не выбирает bucket. Нет fallback при ошибке БД.
+Семантика диапазонов, nullable агрегации, лимиты и результаты проверок описаны в
+[device-history-charts.md](device-history-charts.md).

@@ -113,3 +113,20 @@ TLS renewal/revocation, аудит и operational metrics. Состояние р
 
 Отдельная TelemetryHistory, атомарная запись с Devices, серверное время для диапазонов,
 два составных индекса и opt-in bounded retention. Детали и ограничения: [telemetry-history.md](telemetry-history.md).
+
+
+## ADR-009: чтение истории и графики v0.3
+
+Blazor `/devices/{deviceId:guid}` обращается к серверному DeviceHistoryService,
+без публичного REST endpoint и без изменения heartbeat/Contracts. PostgreSQL reader
+создаёт короткоживущий DbContext через factory, использует AsNoTracking и проекцию
+Id/LastSeenAtUtc/TelemetryJson. UUID + [start,end), ORDER BY LastSeenAtUtc, Id и LIMIT
+используют существующий составной индекс. Миграция не требуется.
+
+Text JSON агрегируется потоково в приложении: 1h/6h/24h, buckets 10/60/300 секунд.
+Лимиты строк, суммарного JSON и исторических имён дисков ограничивают работу/память;
+превышение возвращает LimitExceeded без частичных графиков. InMemory явно Unavailable.
+Проверки операторской сессии окружают awaited чтения; смена диапазона и завершение
+сессии отменяют запрос и запрещают публикацию устаревшего результата.
+Локальный Chart.js 4.4.9 и JS isolation не требуют интернета при эксплуатации.
+Детали семантики и проверки: [device-history-charts.md](device-history-charts.md).

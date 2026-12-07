@@ -125,3 +125,13 @@ Circuit проверяет сессию каждую секунду; чтени�
 Успешный heartbeat атомарно сохраняет latest и исторический snapshot в PostgreSQL.
 Существующие маршруты и DTO не изменены; endpoint чтения истории не добавлен.
 Retention использует серверный LastSeenAtUtc и по умолчанию выключен.
+
+
+## Серверное чтение истории v0.3
+
+`GET /devices/{deviceId:guid}` — защищённая Blazor-страница с той же OperatorUi
+cookie/session policy, что Dashboard. Это не REST API; agent/operator bearer не заменяет UI-cookie.
+Внутренние DeviceHistoryRange/DeviceHistoryResult/HistoryPoint находятся только в Server:
+1/6/24 часа; Available/Empty/Unavailable/LimitExceeded; UTC начало/конец и bucket,
+nullable CPU %, RAM used GiB и disk free GiB. Публичный heartbeat протокол и DTO сохранены.
+Полные правила: [device-history-charts.md](device-history-charts.md).
