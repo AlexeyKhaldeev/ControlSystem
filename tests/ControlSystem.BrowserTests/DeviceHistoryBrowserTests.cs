@@ -90,6 +90,34 @@ public sealed class DeviceHistoryBrowserTests
         Assert.Empty(errors);
     }
 
+    private static ProcessMonitoringTelemetry Sample(bool running) => new(ProcessCollectionStatus.Collected,
+        [running ? new("show", "E2E player", ProcessObservationStatus.Running, 1, [new(1234, null, 4)], false)
+                 : new("show", "E2E player", ProcessObservationStatus.Stopped, 0, [], false)]);
+
+    [Fact]
+    public async Task Application_status_and_transitions_refresh_without_losing_charts()
+    {
+        await using var host = await BrowserHost.StartAsync(historyReader: new HistoryReader());
+        await host.PublishAsync("process-device", Sample(true));
+        await using var context = await host.CreateContextAsync();
+        var page = await host.NewPageAsync(context);
+        await host.LoginAsync(page);
+        await Expect(page.GetByText("Running 1 / 1")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Link, new() { Name = "process-device" }).ClickAsync();
+        var panel = page.Locator(".process-panel");
+        await Expect(panel.GetByText("E2E player", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(panel.GetByText("PID 1234 · 4")).ToBeVisibleAsync();
+        await page.WaitForFunctionAsync("typeof Chart !== 'undefined' && Object.keys(Chart.instances).length === 3");
+        await host.PublishAsync("process-device", Sample(false));
+        await page.GetByRole(AriaRole.Button, new() { Name = "Обновить", Exact = true }).ClickAsync();
+        await Expect(panel.GetByText("Stopped", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(panel.GetByText("PID 1234")).ToHaveCountAsync(0);
+        await panel.GetByRole(AriaRole.Button, new() { Name = "Показать переходы за 24 часа" }).ClickAsync();
+        await Expect(panel.GetByText("Running → Stopped")).ToBeVisibleAsync();
+        await Expect(page.Locator("canvas")).ToHaveCountAsync(3);
+        await page.WaitForFunctionAsync("Object.keys(Chart.instances).length === 3");
+    }
+
     private sealed class HistoryReader : IDeviceHistoryReader
     {
         private int _reads;
@@ -103,11 +131,11 @@ public sealed class DeviceHistoryBrowserTests
             for (var index = 60; index > 0; index--)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var time = endUtc.AddSeconds(-index * 45);
+                var time = endUtc.AddSeconds(index == 1 ? -80 : -index * 45);
                 var telemetry = new TelemetrySnapshot(20 + 15 * Math.Sin(index / 6d), 16L << 30,
                     (8L << 30) + index * 10_000_000L, 100,
-                    [new("C:", 500L << 30, (100L << 30) + index * 10_000_000L), new("D:", 500L << 30, 237L << 30)]);
-                yield return new(61 - index, time, JsonSerializer.Serialize(telemetry, MonitoringProtocol.Json));
+                    [new("C:", 500L << 30, (100L << 30) + index * 10_000_000L), new("D:", 500L << 30, 237L << 30)], index <= 2 ? Sample(index == 2) : null);
+                yield return new(61 - index, time, JsonSerializer.Serialize(telemetry, MonitoringProtocol.Json), true);
             }
         }
     }

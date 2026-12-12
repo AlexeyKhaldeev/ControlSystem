@@ -154,7 +154,7 @@ public sealed class PostgresDeviceHistoryReaderTests
         AgentVersion = snapshot.AgentVersion, SampledAtUtc = snapshot.SampledAtUtc, LastSeenAtUtc = snapshot.LastSeenAtUtc,
         IsSimulated = snapshot.IsSimulated, TelemetryJson = snapshot.TelemetryJson
     };
-    private sealed class Database(string connectionString, string schema) : IAsyncDisposable
+    internal sealed class Database(string connectionString, string schema) : IAsyncDisposable
     {
         public string ConnectionString => connectionString;
         public MonitoringDbContext Context() => new(new DbContextOptionsBuilder<MonitoringDbContext>().UseNpgsql(connectionString).Options);

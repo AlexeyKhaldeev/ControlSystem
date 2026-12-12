@@ -23,7 +23,7 @@ public sealed class PostgresDeviceHistoryReader(IDbContextFactory<MonitoringDbCo
             .OrderBy(h => h.LastSeenAtUtc).ThenBy(h => h.Id)
             .Take(DeviceHistoryService.MaximumRows + 1)
             .Select(h => new DeviceHistoryRow(h.Id, h.LastSeenAtUtc,
-                h.TelemetryJson.Length <= DeviceHistoryService.MaximumPayloadCharacters ? h.TelemetryJson : ""));
+                h.TelemetryJson.Length <= DeviceHistoryService.MaximumPayloadCharacters ? h.TelemetryJson : "", h.IsSimulated));
         await foreach (var row in query.AsAsyncEnumerable().WithCancellation(cancellationToken)) yield return row;
     }
 }

@@ -12,7 +12,7 @@ public sealed record HistoryPoint(DateTimeOffset TimestampUtc, double? CpuUsageP
 public sealed record DeviceHistoryResult(DeviceHistoryStatus Status, DateTimeOffset StartUtc,
     DateTimeOffset EndUtc, int BucketSeconds, IReadOnlyList<HistoryPoint> Points,
     IReadOnlyList<string> DiskNames, int SamplesRead);
-public sealed record DeviceHistoryRow(long Id, DateTimeOffset LastSeenAtUtc, string TelemetryJson);
+public sealed record DeviceHistoryRow(long Id, DateTimeOffset LastSeenAtUtc, string TelemetryJson, bool IsSimulated = false);
 
 /// <summary>Internal server read boundary; callers must enforce OperatorUi session validity.</summary>
 public interface IDeviceHistoryReader
@@ -66,25 +66,12 @@ public sealed class DeviceHistoryService(IDeviceHistoryReader reader, TimeProvid
         var readToken = timeout.Token;
         var bins = Enumerable.Range(0, count).Select(_ => new Bucket()).ToArray();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var rows = 0;
-        long bytes = 0;
-        DateTimeOffset? previousTime = null;
-        long previousId = 0;
+        var window = new HistoryReadWindow(start, end);
         await foreach (var row in reader.ReadAsync(deviceId, start, end, readToken).WithCancellation(readToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (++rows > MaximumRows || row.TelemetryJson.Length > MaximumPayloadCharacters ||
-                (bytes += Encoding.UTF8.GetByteCount(row.TelemetryJson)) > MaximumJsonBytes ||
-                row.TelemetryJson.Length == 0)
-                return Result(DeviceHistoryStatus.LimitExceeded, rows);
-            // Fail closed on a broken implementation of the reader contract.
-            if (row.LastSeenAtUtc < start || row.LastSeenAtUtc >= end ||
-                previousTime > row.LastSeenAtUtc || (previousTime == row.LastSeenAtUtc && previousId >= row.Id))
-                throw new InvalidDataException("History reader returned an invalid range or order.");
-            previousTime = row.LastSeenAtUtc;
-            previousId = row.Id;
-            var telemetry = JsonSerializer.Deserialize<TelemetrySnapshot>(row.TelemetryJson, MonitoringProtocol.Json)
-                ?? throw new InvalidDataException("History payload is missing.");
+            readToken.ThrowIfCancellationRequested();
+            if (window.Read(row) is not { } telemetry)
+                return Result(DeviceHistoryStatus.LimitExceeded, window.Rows);
             var bin = bins[(int)((row.LastSeenAtUtc - start).Ticks / TimeSpan.FromSeconds(bucketSeconds).Ticks)];
             if (telemetry.CpuUsagePercent is { } cpu && double.IsFinite(cpu) && cpu is >= 0 and <= 100) bin.Cpu.Add(cpu);
             if (telemetry.MemoryTotalBytes > 0 && telemetry.MemoryAvailableBytes >= 0 &&
@@ -99,7 +86,7 @@ public sealed class DeviceHistoryService(IDeviceHistoryReader reader, TimeProvid
                     !sampleNames.Add(disk.Name) || disk.TotalBytes <= 0 || disk.FreeBytes < 0 || disk.FreeBytes > disk.TotalBytes)
                     throw new InvalidDataException("Invalid history disk.");
                 names.Add(disk.Name);
-                if (names.Count > MaximumDiskNames) return Result(DeviceHistoryStatus.LimitExceeded, rows);
+                if (names.Count > MaximumDiskNames) return Result(DeviceHistoryStatus.LimitExceeded, window.Rows);
                 if (!bin.Disks.TryGetValue(disk.Name, out var average)) bin.Disks[disk.Name] = average = new();
                 average.Add(disk.FreeBytes / GiB);
             }
@@ -110,7 +97,7 @@ public sealed class DeviceHistoryService(IDeviceHistoryReader reader, TimeProvid
             b.Memory.Value, sortedNames.ToDictionary(name => name,
                 name => b.Disks.TryGetValue(name, out var average) ? average.Value : null,
                 StringComparer.OrdinalIgnoreCase))).ToArray();
-        return Result(rows == 0 ? DeviceHistoryStatus.Empty : DeviceHistoryStatus.Available, rows, points, sortedNames);
+        return Result(window.Rows == 0 ? DeviceHistoryStatus.Empty : DeviceHistoryStatus.Available, window.Rows, points, sortedNames);
     }
 
     private sealed class Bucket
@@ -125,5 +112,30 @@ public sealed class DeviceHistoryService(IDeviceHistoryReader reader, TimeProvid
         private int _count;
         public void Add(double value) { _sum += value; _count++; }
         public double? Value => _count == 0 ? null : _sum / _count;
+    }
+}
+
+/// <summary>Shared per-query byte, row and ordering guards for both history views.</summary>
+internal sealed class HistoryReadWindow(DateTimeOffset start, DateTimeOffset end)
+{
+    private long _bytes;
+    private DateTimeOffset? _previousTime;
+    private long _previousId;
+    public int Rows { get; private set; }
+
+    // Null means the whole result must be discarded due to a limit.
+    public TelemetrySnapshot? Read(DeviceHistoryRow row)
+    {
+        if (++Rows > DeviceHistoryService.MaximumRows ||
+            row.TelemetryJson.Length is 0 or > DeviceHistoryService.MaximumPayloadCharacters ||
+            (_bytes += Encoding.UTF8.GetByteCount(row.TelemetryJson)) > DeviceHistoryService.MaximumJsonBytes)
+            return null;
+        if (row.LastSeenAtUtc < start || row.LastSeenAtUtc >= end ||
+            _previousTime > row.LastSeenAtUtc || (_previousTime == row.LastSeenAtUtc && _previousId >= row.Id))
+            throw new InvalidDataException("History reader returned an invalid range or order.");
+        _previousTime = row.LastSeenAtUtc;
+        _previousId = row.Id;
+        return JsonSerializer.Deserialize<TelemetrySnapshot>(row.TelemetryJson, MonitoringProtocol.Json)
+            ?? throw new InvalidDataException("History payload is missing.");
     }
 }

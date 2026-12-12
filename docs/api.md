@@ -135,3 +135,39 @@ cookie/session policy, что Dashboard. Это не REST API; agent/operator be
 1/6/24 часа; Available/Empty/Unavailable/LimitExceeded; UTC начало/конец и bucket,
 nullable CPU %, RAM used GiB и disk free GiB. Публичный heartbeat протокол и DTO сохранены.
 Полные правила: [device-history-charts.md](device-history-charts.md).
+
+## v0.4 · Необязательный telemetry.processMonitoring
+
+Версия протокола остаётся 1. Поле отсутствует у старых агентов, при null оно не сериализуется.
+Читатель v1 игнорирует неизвестные свойства. Новые поля snapshot проходят через существующий
+POST /api/v1/heartbeats и возвращаются в telemetry устройства при действующей авторизации.
+
+```json
+{
+  "processMonitoring": {
+    "status": "Collected",
+    "targets": [{
+      "targetId": "screen-1",
+      "displayName": "Главный экран",
+      "status": "Running",
+      "instanceCount": 1,
+      "instances": [{"pid": 42, "startedAtUtc": "2026-12-12T10:00:00Z", "sessionId": 1}],
+      "truncated": false
+    }]
+  }
+}
+```
+
+- Disabled и OmittedDueToSize требуют пустой targets. Collected требует 1–16 целей.
+  Отсутствие блока означает NotReported. Enum принимаются только строками в указанном регистре.
+- targetId уникален без учёта регистра, 1–32 символа ASCII из A–Z, a–z, 0–9, точки,
+  дефиса и подчёркивания. displayName содержит 1–64 символа без управляющих символов
+  и внешних пробелов. Все поля цели обязательны.
+- Running требует instanceCount от 1 до 2147483647, instances содержит от 0 до
+  min(16, instanceCount) записей. truncated равен результату сравнения instanceCount > instances.length.
+  Stopped требует 0, Unknown требует null. В обоих случаях instances пуст и truncated=false.
+- pid в диапазоне 1–2147483647, уникален внутри цели. sessionId допускает 0–2147483647
+  или null, startedAtUtc имеет нулевое смещение UTC или null. Оба поля метаданных могут отсутствовать.
+- Лимит всего тела 65 536 байт. При переполнении агент заменяет блок на OmittedDueToSize
+  с пустым массивом. Если не помещается и маркер, отправляется только базовый snapshot.
+  [Семантика наблюдений и история](windows-process-monitoring.md).

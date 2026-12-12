@@ -71,6 +71,7 @@ public partial class Program
         else throw new InvalidOperationException("Database:Provider must be PostgreSql or InMemory.");
         builder.Services.AddScoped<MonitoringService>();
         builder.Services.AddScoped<DeviceHistoryService>();
+        builder.Services.AddScoped<ProcessHistoryService>();
         builder.Services.AddSingleton<OperatorCircuitSessions>();
         builder.Services.AddScoped<OperatorCircuitCookieEvents>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

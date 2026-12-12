@@ -241,3 +241,9 @@ Changed files (all within authorized scope):
 - `scripts/windows/publish-agent.ps1` (new)
 - `docs/windows-agent.md` (new)
 - Windows Agent section of `docs/tasks.md`
+
+## v0.4 · Мониторинг процессов
+
+Обновите сервер перед агентами. Сбор по умолчанию выключен. Для включения задайте
+ProcessMonitoring локально, сохраните настройки при обновлении и перезапустите агент.
+[Конфигурация, симулятор и приёмка LocalService](windows-process-monitoring.md).

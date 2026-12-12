@@ -1,17 +1,22 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using ControlSystem.Contracts;
+using Microsoft.Extensions.Options;
 namespace ControlSystem.Agent.Telemetry;
 public sealed class WindowsTelemetryCollector : ITelemetryCollector
 {
     private readonly ILogger<WindowsTelemetryCollector> _logger;
     private readonly IWindowsTelemetrySource _source;
+    private readonly WindowsProcessCollector? _processes;
     private CpuTimes? _previous;
     private bool _cpuUnavailable;
     [SupportedOSPlatform("windows")]
-    public WindowsTelemetryCollector(ILogger<WindowsTelemetryCollector> logger) : this(logger, new WindowsTelemetrySource()) { }
-    public WindowsTelemetryCollector(ILogger<WindowsTelemetryCollector> logger, IWindowsTelemetrySource source)
-    { _logger = logger; _source = source; }
+    public WindowsTelemetryCollector(ILogger<WindowsTelemetryCollector> logger,
+        IOptions<ProcessMonitoringOptions> options) : this(logger, new WindowsTelemetrySource(),
+            new WindowsProcessCollector(options.Value, new WindowsProcessSource())) { }
+    public WindowsTelemetryCollector(ILogger<WindowsTelemetryCollector> logger, IWindowsTelemetrySource source,
+        WindowsProcessCollector? processes = null)
+    { _logger = logger; _source = source; _processes = processes; }
     public bool IsSimulated => false;
     public string Hostname => Environment.MachineName;
     public string OperatingSystemName => RuntimeInformation.OSDescription;
@@ -51,6 +56,7 @@ public sealed class WindowsTelemetryCollector : ITelemetryCollector
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { _logger.LogWarning("Cannot read disk {Drive}: {ErrorType}", drive.Name, error.GetType().Name); }
         }
-        return Task.FromResult(new TelemetrySnapshot(cpu, (long)memory.Total, (long)memory.Available, (long)uptime, disks));
+        return Task.FromResult(new TelemetrySnapshot(cpu, (long)memory.Total, (long)memory.Available, (long)uptime, disks,
+            _processes?.Collect(cancellationToken)));
     }
 }

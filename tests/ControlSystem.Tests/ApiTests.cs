@@ -85,6 +85,38 @@ public sealed class ApiTests
     public void Production_rejects_volatile_store() =>
         Assert.Throws<InvalidOperationException>(() => ServerProgram.CreateApp(["--environment", "Production"], b => b.Configuration["Database:Provider"] = "InMemory"));
 
+    [Fact]
+    public async Task Https_accepts_both_v1_shapes_and_rejects_invalid_process_data()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await TestServer.StartAsync();
+        using var client = server.Client();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", TestServer.AgentToken);
+        var old = TestData.Heartbeat();
+        var sample = old with { Telemetry = old.Telemetry with
+        {
+            ProcessMonitoring = new(ProcessCollectionStatus.Collected,
+                [new("player", "Player", ProcessObservationStatus.Running, 1, [new(7, null, null)], false)])
+        }};
+        var body = System.Text.Json.JsonSerializer.Serialize(sample, MonitoringProtocol.Json);
+        async Task<HttpStatusCode> Post(string json)
+        {
+            using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync("api/v1/heartbeats", content, token);
+            return response.StatusCode;
+        }
+        foreach (var version in new[] { "0.2.0", "0.3.0" })
+            Assert.Equal(HttpStatusCode.OK, await Post(System.Text.Json.JsonSerializer.Serialize(
+                old with { AgentVersion = version }, MonitoringProtocol.Json)));
+        Assert.Equal(HttpStatusCode.OK, await Post(body.Replace("\"pid\":7", "\"pid\":7,\"future\":true")));
+        foreach (var invalid in new[] {
+            body.Replace("\"startedAtUtc\":null", "\"startedAtUtc\":\"2026-01-01T10:00:00\""),
+            body.Replace("\"Running\"", "0"), body.Replace("Running", "Invalid"),
+            body.Replace("\"status\":\"Running\",", ""), body.Replace("\"Collected\"", "1"),
+            body.Replace("\"pid\":7", "\"pid\":0"), body.Replace("\"instanceCount\":1", "\"instanceCount\":2") })
+            Assert.Equal(HttpStatusCode.BadRequest, await Post(invalid));
+    }
+
     private sealed class TestServer : IAsyncDisposable
     {
         public const string AgentToken = "test-only-agent-token-000000000000000000000000";
