@@ -1,0 +1,105 @@
+<section aria-labelledby="process-title" class="history-chart process-panel">
+  <h2 id="process-title">Процессы @if (Device.IsSimulated) { <span class="tag">Симулятор</span> }</h2>
+  <p class="muted">
+    @(Device.Status == DeviceStatus.Offline ? "Offline · последнее наблюдение, данные могут быть устаревшими" : "Последний снимок")
+    · @Utc(Device.LastSeenAtUtc)
+  </p>
+  @switch (Device.Telemetry.ProcessMonitoring)
+  {
+    case null:
+      <p>NotReported · агент не передал данные о процессах.</p>
+      break;
+    case { Status: ProcessCollectionStatus.Disabled }:
+      <p>Мониторинг процессов не настроен</p>
+      break;
+    case { Status: ProcessCollectionStatus.OmittedDueToSize }:
+      <p>OmittedDueToSize · данные о процессах пропущены из-за ограничения размера heartbeat.</p>
+      break;
+    case { Targets: var targets }:
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Наблюдаемые приложения">
+        <table>
+          <thead><tr><th scope="col">Приложение</th><th scope="col">Состояние</th><th scope="col">Экземпляры</th><th scope="col">PID · SessionId · запуск UTC</th></tr></thead>
+          <tbody>
+          @foreach (var target in targets)
+          {
+            <tr>
+              <td><strong>@target.DisplayName</strong><small>@target.TargetId</small></td>
+              <td><span class="status @Color(target.Status)">@target.Status</span></td>
+              <td>@(target.InstanceCount?.ToString() ?? "—")
+                @if (target.Truncated) { <small>Показано только @target.Instances.Count</small> }
+              </td>
+              <td>
+                @if (target.Instances.Count == 0) { <span>—</span> }
+                @foreach (var instance in target.Instances)
+                {
+                  <div>PID @instance.Pid · @(instance.SessionId?.ToString() ?? "—") · @(instance.StartedAtUtc is { } time ? Utc(time) : "—")</div>
+                }
+              </td>
+            </tr>
+          }
+          </tbody>
+        </table>
+      </div>
+      break;
+  }
+  <button type="button" disabled="@Loading" @onclick="Load">Показать переходы за 24 часа</button>
+  @if (Loading) { <p role="status">Загрузка переходов…</p> }
+  @if (Failed) { <p role="alert" class="error">Не удалось загрузить переходы. Повторите попытку.</p> }
+  @if (History is { } history)
+  {
+    @switch (history.Status)
+    {
+      case DeviceHistoryStatus.Empty:
+        <p role="status">За 24 часа нет наблюдений процессов.</p>
+        break;
+      case DeviceHistoryStatus.Unavailable:
+        <p role="status">История процессов недоступна.</p>
+        break;
+      case DeviceHistoryStatus.LimitExceeded:
+        <p role="alert" class="error">Превышен лимит чтения за 24 часа. Переходы не показаны.</p>
+        break;
+      default:
+        @if (history.Events.Count == 0)
+        {
+          <p role="status">За 24 часа переходов не зафиксировано.</p>
+        }
+        else
+        {
+          <p class="muted" role="status">Указано время наблюдения. Изменения между снимками могут быть пропущены.</p>
+          @if (history.Truncated) { <p>Показаны только последние @history.Events.Count переходов.</p> }
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Переходы за 24 часа">
+            <table>
+              <thead><tr><th scope="col">Наблюдение UTC</th><th scope="col">Приложение</th><th scope="col">Изменение</th></tr></thead>
+              <tbody>
+              @foreach (var item in history.Events)
+              {
+                <tr>
+                  <td>@Utc(item.LastSeenAtUtc)</td>
+                  <td>@item.DisplayName @if (item.IsSimulated) { <span class="tag">Симулятор</span> }<small>@item.TargetId</small></td>
+                  <td>@(item.PossibleRestart ? "Возможный перезапуск" : $"{item.Previous} → {item.Current}")</td>
+                </tr>
+              }
+              </tbody>
+            </table>
+          </div>
+        }
+        break;
+    }
+  }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DeviceResponse Device { get; set; } = default!;
+    [Parameter] public ProcessHistoryResult? History { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public bool Failed { get; set; }
+    [Parameter] public EventCallback Load { get; set; }
+
+    private static string Utc(DateTimeOffset value) => value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+    private static string Color(ProcessObservationStatus status) => status switch
+    {
+        ProcessObservationStatus.Running => "online",
+        ProcessObservationStatus.Stopped => "offline",
+        _ => ""
+    };
+}

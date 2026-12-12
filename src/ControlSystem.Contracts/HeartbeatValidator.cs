@@ -22,6 +22,7 @@ public static class HeartbeatValidator
             return errors;
         }
 
+        Check(t.ProcessMonitoring is null || ProcessLimits.Valid(t.ProcessMonitoring), "telemetry.processMonitoring", "Invalid process monitoring data.");
         Check(t.CpuUsagePercent is null || (double.IsFinite(t.CpuUsagePercent.Value) && t.CpuUsagePercent is >= 0 and <= 100), "telemetry.cpuUsagePercent", "Expected null or a finite percentage from 0 to 100.");
         Check(t.MemoryTotalBytes > 0, "telemetry.memoryTotalBytes", "Must be positive.");
         Check(t.MemoryAvailableBytes >= 0 && t.MemoryAvailableBytes <= t.MemoryTotalBytes, "telemetry.memoryAvailableBytes", "Must be between 0 and total memory.");

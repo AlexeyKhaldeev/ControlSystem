@@ -125,9 +125,9 @@ internal sealed class BrowserHost : IAsyncDisposable
     public Task<IPage> NewPageAsync(IBrowserContext context) => context.NewPageAsync();
     public void ExpireSession() => _clock.Advance(TimeSpan.FromHours(9));
 
-    public Task PublishAsync(string marker) => Store.UpsertAsync(DeviceSnapshot.From(new HeartbeatRequest(
+    public Task PublishAsync(string marker, ProcessMonitoringTelemetry? processes = null) => Store.UpsertAsync(DeviceSnapshot.From(new HeartbeatRequest(
         1, _deviceId, marker, "E2E simulated OS", "0.2-e2e", _clock.GetUtcNow(), true,
-        new(25, 16_000_000_000, 8_000_000_000, 100, [])), _clock.GetUtcNow()), CancellationToken.None);
+        new(25, 16_000_000_000, 8_000_000_000, 100, [], processes)), _clock.GetUtcNow()), CancellationToken.None);
 
     public async ValueTask DisposeAsync()
     {

@@ -132,3 +132,13 @@ Agent, Dashboard, API DTO и безопасность не изменены. Com
 
 Точные результаты итогового прогона и оставшиеся риски: [device-history-charts.md](device-history-charts.md).
 Commit/push/merge/deployment не выполнялись.
+
+## v0.4 — Windows Process Monitoring, 12 декабря 2026
+
+- [x] Аддитивные DTO v1, проверка legacy JSON и HTTPS, ограничение тела, OmittedDueToSize.
+- [x] Allowlist, Windows collector, симулятор, Dashboard и карточка с защищённым чтением истории.
+- [x] PostgreSQL 17, [замеры за 24 часа и инструкция](windows-process-monitoring.md).
+- [x] Сборка без ошибок и предупреждений, 138/138 тестов решения, включая 16 с PostgreSQL.
+- [x] Browser E2E с доверенным TLS 13/13, self-contained win-x64 publish, read-only review.
+- [ ] Windows 10 и 11 вручную и под LocalService, проверка интерактивных сессий и handles.
+- [ ] До использования 16 × 16 с полной историей решить вопрос суточного объёма свыше 64 MiB.

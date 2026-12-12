@@ -24,7 +24,8 @@ public sealed record TelemetrySnapshot(
     long MemoryTotalBytes,
     long MemoryAvailableBytes,
     long UptimeSeconds,
-    IReadOnlyList<DiskTelemetry> Disks);
+    IReadOnlyList<DiskTelemetry> Disks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProcessMonitoringTelemetry? ProcessMonitoring = null);
 
 public sealed record HeartbeatRequest(
     int ProtocolVersion,

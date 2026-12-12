@@ -28,6 +28,7 @@ public sealed class DeviceDetailsTests
         var html = await h.HtmlAsync();
         Assert.Contains("EXHIBIT-01", html);
         Assert.Contains("Offline", html);
+        Assert.Contains("NotReported", html);
         Assert.Contains("метрики могут быть устаревшими", html);
         Assert.Contains("Симулятор", html);
         Assert.Contains("UTC", html);
@@ -180,11 +181,77 @@ public sealed class DeviceDetailsTests
         Assert.Contains("Сессия завершена", html);
     }
 
+    [Theory]
+    [InlineData(ProcessCollectionStatus.Disabled, "Мониторинг процессов не настроен")]
+    [InlineData(ProcessCollectionStatus.OmittedDueToSize, "OmittedDueToSize")]
+    public async Task Absent_observations_are_never_shown_as_stopped(ProcessCollectionStatus status, string message)
+    {
+        await using var h = await Harness.CreateAsync(new(status, []));
+        await h.StartAsync();
+        var html = await h.HtmlAsync();
+        Assert.Contains(message, html);
+        Assert.DoesNotContain("Stopped", html);
+    }
+
+    [Fact]
+    public async Task Offline_shows_last_process_observations_and_missing_metadata()
+    {
+        await using var h = await Harness.CreateAsync(new(ProcessCollectionStatus.Collected,
+        [
+            new("show", "Show player", ProcessObservationStatus.Running, 2, [new(98, null, 3)], true),
+            new("aux", "Auxiliary", ProcessObservationStatus.Unknown, null, [], false)
+        ]));
+        h.Clock.Now = h.Clock.Now.AddSeconds(36);
+        await h.StartAsync();
+        var html = await h.HtmlAsync();
+        Assert.Contains("Offline · последнее наблюдение", html);
+        Assert.Contains("Show player", html);
+        Assert.Contains("PID 98 · 3 · —", html);
+        Assert.Contains("Показано только 1", html);
+        Assert.Contains("Unknown", html);
+        Assert.DoesNotContain("Stopped", html);
+    }
+
+    [Theory]
+    [InlineData("logout")]
+    [InlineData("expiry")]
+    [InlineData("switch")]
+    public async Task Process_history_cannot_publish_after_session_or_device_change(string action)
+    {
+        await using var h = await Harness.CreateAsync();
+        await h.StartAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var complete = new TaskCompletionSource<IReadOnlyList<DeviceHistoryRow>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Reader.Acquire = (_, _, _) => { entered.TrySetResult(); return complete.Task; };
+        var pending = h.DispatchAsync(() => h.Component!.LoadAsync());
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var end = h.Clock.Now;
+        if (action == "logout") h.Sessions.Revoke(h.Principal);
+        if (action == "expiry") h.Clock.Now = end.AddHours(2);
+        if (action == "switch")
+            await h.DispatchAsync(() => h.Component!.SetParametersAsync(ParameterView.FromDictionary(
+                new Dictionary<string, object?> { ["DeviceId"] = Guid.NewGuid() })));
+
+        DeviceHistoryRow Sample(int seconds, ProcessObservationStatus status) => new(seconds, end.AddSeconds(-seconds),
+            JsonSerializer.Serialize(TestData.Heartbeat(end).Telemetry with
+            {
+                ProcessMonitoring = new(ProcessCollectionStatus.Collected,
+                    [new("secret", "private-process", status, status == ProcessObservationStatus.Stopped ? 0 : null, [], false)])
+            }, MonitoringProtocol.Json));
+        complete.SetResult([Sample(20, ProcessObservationStatus.Stopped), Sample(10, ProcessObservationStatus.Unknown)]);
+        await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var html = await h.HtmlAsync();
+        Assert.DoesNotContain("private-process", html);
+        Assert.DoesNotContain("EXHIBIT-01", html);
+        Assert.Contains(action == "switch" ? "Устройство не найдено" : "Сессия завершена", html);
+    }
+
     private static DeviceHistoryRow Row(DateTimeOffset time, double cpu) => new(1, time,
         JsonSerializer.Serialize(new TelemetrySnapshot(cpu, 16L << 30, 8L << 30, 100, [new("C:\\", 500L << 30, 100L << 30)]), MonitoringProtocol.Json));
 
     public sealed class TestDetails : DeviceDetails
     {
+        public async Task LoadAsync() { await LoadProcessesAsync(); StateHasChanged(); }
         public async Task RangeAsync(DeviceHistoryRange range) { await SetRangeAsync(range); StateHasChanged(); }
         public async Task DiskAsync(string disk) { await SetDiskAsync(disk); StateHasChanged(); }
     }
@@ -252,7 +319,7 @@ public sealed class DeviceDetailsTests
         }
         public Task<string> HtmlAsync() => renderer.Dispatcher.InvokeAsync(() => WebUtility.HtmlDecode(_html()));
         public Task DispatchAsync(Func<Task> action) => renderer.Dispatcher.InvokeAsync(action);
-        public static async Task<Harness> CreateAsync()
+        public static async Task<Harness> CreateAsync(ProcessMonitoringTelemetry? processes = null)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -271,12 +338,15 @@ public sealed class DeviceDetailsTests
             builder.Services.AddSingleton<AuthenticationStateProvider>(authentication);
             builder.Services.AddSingleton<IJSRuntime, NoJS>();
             var store = new InMemoryDeviceStore();
-            await store.UpsertAsync(DeviceSnapshot.From(TestData.Heartbeat(clock.Now), clock.Now), CancellationToken.None);
+            var heartbeat = TestData.Heartbeat(clock.Now);
+            heartbeat = heartbeat with { Telemetry = heartbeat.Telemetry with { ProcessMonitoring = processes } };
+            await store.UpsertAsync(DeviceSnapshot.From(heartbeat, clock.Now), CancellationToken.None);
             builder.Services.AddSingleton<IDeviceStore>(store);
             builder.Services.AddScoped<MonitoringService>();
             builder.Services.Configure<MonitoringOptions>(_ => { });
             builder.Services.AddSingleton<IDeviceHistoryReader>(reader);
             builder.Services.AddScoped<DeviceHistoryService>();
+            builder.Services.AddScoped<ProcessHistoryService>();
             var app = builder.Build();
             var scope = app.Services.CreateAsyncScope();
             var renderer = new TestRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());

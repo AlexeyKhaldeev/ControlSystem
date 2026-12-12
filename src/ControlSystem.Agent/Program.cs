@@ -11,6 +11,10 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 });
 builder.Services.AddOptions<AgentOptions>().BindConfiguration("Agent")
     .Validate(options => options.IsValid(), "Configure an HTTPS root ServerUrl, stable DeviceId and a token of at least 32 characters.").ValidateOnStart();
+builder.Services.AddOptions<ProcessMonitoringOptions>()
+    .BindConfiguration("ProcessMonitoring", binder => binder.ErrorOnUnknownConfiguration = true)
+    .Validate(options => options.IsValid(), "Invalid ProcessMonitoring allowlist. Check Enabled, unique target IDs, display names and exact process names (no paths or patterns).")
+    .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
 if (simulated) builder.Services.AddSingleton<ITelemetryCollector, SimulatedTelemetryCollector>();
 else if (OperatingSystem.IsWindows()) builder.Services.AddSingleton<ITelemetryCollector, WindowsTelemetryCollector>();
